@@ -3,7 +3,7 @@
 // 原来经宿主半区 RPC 完成的事情改为在客户端自足完成 ——
 //   · 图片来源只支持 https:// 直链与 data: URI(不再读本机文件)
 //   · vamp 的状态机(饱腹度/傲娇度)搬到客户端并落 localStorage
-// bundle 形态下 window/document/localStorage 可用;定时器仍用 ctx.interval / ctx.timeout。
+// bundle 形态下 window/document/localStorage 可用;定时器直接用 window 定时器(不再硬依赖 timer 服务)。
 window.__ModuleLoader__.load({
   id: '@local/dsh-appearance-neko-catgirl',
   factory: (require) => {
@@ -20,10 +20,37 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['timer'],
+      // 不声明任何硬依赖。0.2.2 的两个坑:
+      //   · timer 服务只有动态插件运行器提供,普通 bundle 插件 inject 它可能永远
+      //     pending,而且完全静默;
+      //   · 在 apply 里直接读尚未提供的服务会抛 "cannot get property … without
+      //     inject",整条插件当场失败(不是拿到 undefined)。
+      // 所以:定时器用 window 定时器,theme / slots 用 ctx.inject 内部 fiber 等待。
+      inject: [],
       apply(ctx) {
-        const theme = ctx.theme
-        const slots = ctx.slots
+        // ── 定时器:window 定时器 + fiber 卸载时统一清空 ──────────────────
+        const pendingTimers = new Set()
+        const later = (fn, ms) => {
+          const id = window.setTimeout(() => { pendingTimers.delete(id); fn() }, ms)
+          pendingTimers.add(id)
+          return () => { window.clearTimeout(id); pendingTimers.delete(id) }
+        }
+        const every = (fn, ms) => {
+          const id = window.setInterval(fn, ms)
+          pendingTimers.add(id)
+          return () => { window.clearInterval(id); pendingTimers.delete(id) }
+        }
+        ctx.effect(() => () => {
+          for (const id of pendingTimers) { window.clearTimeout(id); window.clearInterval(id) }
+          pendingTimers.clear()
+        }, 'neko-catgirl: timers')
+
+        // ctx.inject 返回 thenable fiber;不挂处理器的话,内部 fiber 激活失败会变成
+        // unhandled rejection(失败原因仍然会进 ctx.logger)。
+        const settle = (fiber) => {
+          if (fiber !== undefined && fiber !== null && typeof fiber.then === 'function') fiber.then(() => {}, () => {})
+          return fiber
+        }
 
         // ── 插件内共享 store(内存态,重启即清,故意不做持久化)──────────────
         const store = {
@@ -79,9 +106,10 @@ window.__ModuleLoader__.load({
           '--dsw-specific-sidebar-fill': { light: '#ffe9f3', dark: '#2f1824' },
         }
 
-        if (theme !== undefined) {
-          ctx.effect(() => theme.overrideTokens('neko', tokens))
-        }
+        // 主题服务可能晚于本插件激活:用内部 fiber 等它,不要在 apply 里碰运气。
+        settle(ctx.inject(['theme'], (c) => {
+          c.effect(() => c.theme.overrideTokens('neko', tokens), 'neko-catgirl: tokens')
+        }))
 
         ctx.effect(() => insertCss(`
     @keyframes neko-float { 0%, 100% { transform: translateY(0) rotate(0deg); } 30% { transform: translateY(-6px) rotate(-1.6deg); } 70% { transform: translateY(-3px) rotate(1.6deg); } }
@@ -273,7 +301,7 @@ window.__ModuleLoader__.load({
           const [gifState, setGifState] = React.useState({ status: 'idle', src: undefined, msg: '' })
           const [phrase, setPhrase] = React.useState(phrases[0])
           const isCustom = skin !== 'draw'
-          React.useEffect(() => ctx.interval(() => {
+          React.useEffect(() => every(() => {
             phraseIdx = (phraseIdx + 1) % phrases.length
             setPhrase(phrases[phraseIdx])
           }, 12000), [])
@@ -306,8 +334,8 @@ window.__ModuleLoader__.load({
             setPoked(true)
             if (!isCustom) {
               setFace('surprise')
-              ctx.timeout(() => setFace('love'), 260)
-              ctx.timeout(() => setFace('happy'), 1400)
+              later(() => setFace('love'), 260)
+              later(() => setFace('happy'), 1400)
             }
           }
           let faceNode
@@ -404,8 +432,9 @@ window.__ModuleLoader__.load({
           )
         }
 
-        // ── Slot 注册:全部经 slots.inject 等待声明后注册,自带 dispose ──────
-        if (slots !== undefined) {
+        // ── Slot 注册:等 slots 服务到位后,再经 slots.inject 等声明后注册 ────
+        settle(ctx.inject(['slots'], (c) => {
+          const slots = c.slots
           slots.inject('shell.overlay', () => slots.register(
             { name: 'shell.overlay', id: 'neko-ambient', order: 10, label: '樱花背景氛围' },
             () => React.createElement(NekoAmbient),
@@ -430,7 +459,7 @@ window.__ModuleLoader__.load({
             { name: 'settings.section', id: 'neko', order: 25, label: '猫娘模式' },
             () => React.createElement(NekoSettings),
           ))
-        }
+        }))
       },
     }
 

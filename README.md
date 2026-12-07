@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | [`kuroneko-theme-plugin/`](./kuroneko-theme-plugin) | 黑猫品味:紫黑哥特主题(light/dark 双套)+ 手绘黑猫使魔(四表情)+ 紫光晕/黑蔷薇氛围 + 星屑诅咒雨 + 状态条 + 设置页 | 零素材,使魔为原创手绘 SVG |
 | [`neko-catgirl-plugin/`](./neko-catgirl-plugin) | 猫娘:樱花粉主题 + 可戳猫娘使魔(四表情)+ 小鱼干雨 + 樱花飘落 + 状态条 + 设置页 | 默认原创手绘 SVG;自定义皮肤由使用者自备 |
-| [`vamp-plugin/`](./vamp-plugin) | 傲娇吸血鬼:暗红哥特主题 + 可拖动状态面板(饱腹度/傲娇度/投喂互动)+ 玫瑰花瓣飘落 + Run 卡片 | 默认 CSS 手绘头像;自定义头像由使用者自备 |
+| [`vamp-plugin/`](./vamp-plugin) | 傲娇吸血鬼:暗红哥特主题 + 可拖动状态面板(饱腹度/傲娇度/投喂互动)+ 玫瑰花瓣飘落 | 默认 CSS 手绘头像;自定义头像由使用者自备 |
 
 ## 搭配人格预设
 
@@ -15,6 +15,10 @@
 ## 版本要求
 
 本仓库自 2026-09-30 起使用 **DSH 0.2.0 及以后**的插件 bundle 格式。已在 **DSH 0.2.2-rc.5** 上实测:三个插件的客户端半区全部进入浏览器 boot graph。
+
+> ⚠ **「进入 boot graph」不等于「已经生效」。** 2026-12-07 查出三个插件在真实页面上全部静默失效(设置页、槽位、主题一个都没有),根因在 `apply` 的第一行:直接读 `ctx.theme` / `ctx.slots`。cordis 对**尚未提供**的服务是**抛错**(`cannot get property "theme" without inject`)而不是返回 `undefined`,而这三个插件只等 `timer`、不等 `theme`,主题服务晚一步到,整条插件就当场失败——`if (theme !== undefined)` 那种守卫救不了。
+>
+> 现已改为 `ctx.inject(['theme'|'slots'], …)` 内部 fiber 等待(服务晚到只挂起那一小块),并去掉对 `timer` 服务的硬依赖(改用 window 定时器,fiber 卸载时统一清空);同时移除了 `tool.view.cordis(key: 'self')` 注册。改动按 cordis 语义在离线沙箱里验证过:**服务未到位不抛错、到位后正常注册**。装完请以「设置里出现对应页面 / 槽位里有对应条目」为准,别只看 boot graph。
 
 旧版依赖 `cordis_define` / `cordis_run` 动态插件工具集把源码粘进会话——**该工具集在 0.2.0 已被移除**(只剩 `cordis_inspect_list` / `cordis_inspect_query`),因此旧安装方式不再可用。现在每个目录都是一个可直接安装的 bundle,重启后依然在。
 

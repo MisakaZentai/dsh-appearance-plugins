@@ -1,9 +1,10 @@
 // @local/dsh-appearance-kuroneko-theme — Client 半区(0.2.0 bundle 形态)。
 // 由 cordis_define 粘贴式迁移而来:渲染代码保持原样,只改了环境接口——
 //   · 包在 window.__ModuleLoader__.load 的 factory 里,React 走 require('react')
-//   · 服务是 ctx 的属性(ctx.theme / ctx.slots),不再用 ctx.get()
+//   · 服务经 ctx.inject(['theme'|'slots'], …) 等待 —— 直接读 ctx.theme / ctx.slots
+//     在服务尚未提供时会抛 "cannot get property … without inject",不是 undefined
 //   · 没有 styles 服务,样式由本文件自己插 <style>
-// bundle 形态下 window/document 可用,定时器仍用 ctx.interval / ctx.timeout(需 inject: ['timer'])。
+// bundle 形态下 window/document 可用;定时器直接用 window 定时器(不再硬依赖 timer 服务)。
 window.__ModuleLoader__.load({
   id: '@local/dsh-appearance-kuroneko-theme',
   factory: (require) => {
@@ -20,12 +21,39 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['timer'],
+      // 不声明任何硬依赖。0.2.2 的两个坑:
+      //   · timer 服务只有动态插件运行器(@deepseek-ai/dsh-cordis-client-runner)
+      //     提供,普通 bundle 插件 inject 它可能永远 pending,而且完全静默;
+      //   · 在 apply 里直接读尚未提供的服务会抛错,整条插件当场失败。
+      // 所以:定时器用 window 定时器,theme / slots 用 ctx.inject 内部 fiber 等待 ——
+      // 服务晚到只挂起那一小块,插件本体照常激活。
+      inject: [],
       apply(ctx) {
         console.log('kuroneko-theme apply')
 
-        const theme = ctx.theme
-        const slots = ctx.slots
+        // ── 定时器:window 定时器 + fiber 卸载时统一清空 ──────────────────
+        const pendingTimers = new Set()
+        const later = (fn, ms) => {
+          const id = window.setTimeout(() => { pendingTimers.delete(id); fn() }, ms)
+          pendingTimers.add(id)
+          return () => { window.clearTimeout(id); pendingTimers.delete(id) }
+        }
+        const every = (fn, ms) => {
+          const id = window.setInterval(fn, ms)
+          pendingTimers.add(id)
+          return () => { window.clearInterval(id); pendingTimers.delete(id) }
+        }
+        ctx.effect(() => () => {
+          for (const id of pendingTimers) { window.clearTimeout(id); window.clearInterval(id) }
+          pendingTimers.clear()
+        }, 'kuroneko-theme: timers')
+
+        // ctx.inject 返回 thenable fiber;不挂处理器的话,内部 fiber 激活失败会变成
+        // unhandled rejection(失败原因仍然会进 ctx.logger)。
+        const settle = (fiber) => {
+          if (fiber !== undefined && fiber !== null && typeof fiber.then === 'function') fiber.then(() => {}, () => {})
+          return fiber
+        }
 
         // ── 插件内共享 store(内存态,重启即清,故意不做持久化)──────────────
         const store = {
@@ -80,9 +108,10 @@ window.__ModuleLoader__.load({
           '--dsw-specific-sidebar-fill': { light: '#e6dcf4', dark: '#0b0714' },
         }
 
-        if (theme !== undefined) {
-          ctx.effect(() => theme.overrideTokens('kuroneko', tokens))
-        }
+        // 主题服务可能晚于本插件激活:用内部 fiber 等它,不要在 apply 里碰运气。
+        settle(ctx.inject(['theme'], (c) => {
+          c.effect(() => c.theme.overrideTokens('kuroneko', tokens), 'kuroneko-theme: tokens')
+        }))
 
         // ── 0b. 全量变量兜底 ────────────────────────────────────────────
         // 坑(来自 vamp-plugin 的教训):只覆盖 13 个官方 token 时,消息气泡、
@@ -418,7 +447,7 @@ window.__ModuleLoader__.load({
           const [poked, setPoked] = React.useState(false)
           const [phrase, setPhrase] = React.useState(PHRASES[0])
           const [bubble, setBubble] = React.useState(null)
-          React.useEffect(() => ctx.interval(() => {
+          React.useEffect(() => every(() => {
             phraseIdx = (phraseIdx + 1) % PHRASES.length
             setPhrase(PHRASES[phraseIdx])
           }, 12000), [])
@@ -430,9 +459,9 @@ window.__ModuleLoader__.load({
             setPoked(true)
             setFace('curse')
             setBubble(POKE_LINES[Math.floor(Math.random() * POKE_LINES.length)])
-            ctx.timeout(() => setFace('shy'), 320)
-            ctx.timeout(() => setFace('normal'), 1900)
-            ctx.timeout(() => { if (seq === pokeSeq) setBubble(null) }, 4600)
+            later(() => setFace('shy'), 320)
+            later(() => setFace('normal'), 1900)
+            later(() => { if (seq === pokeSeq) setBubble(null) }, 4600)
           }
           return React.createElement('div', { className: 'kuru-mascot' },
             React.createElement('div', { className: 'kuru-sparkles' },
@@ -510,8 +539,12 @@ window.__ModuleLoader__.load({
           )
         }
 
-        // ── Slot 注册:全部经 slots.inject 等待声明后注册,自带 dispose ──────
-        if (slots !== undefined) {
+        // ── Slot 注册:等 slots 服务到位后,再经 slots.inject 等声明后注册 ────
+        // 不再注册 tool.view.cordis(key: 'self'):0.2.0 起 cordis_run 工具已移除,
+        // 该槽位只为动态包保留(Guard 绑定 pluginId/packageId)。静态插件占用它
+        // 轻则永远不渲染,重则被 Guard 拒绝 —— KuruCard 因此成为历史遗物。
+        settle(ctx.inject(['slots'], (c) => {
+          const slots = c.slots
           slots.inject('shell.overlay', () => slots.register(
             { name: 'shell.overlay', id: 'kuroneko-ambient', order: 10, label: '堕天氛围背景' },
             () => React.createElement(KuruAmbient),
@@ -536,12 +569,7 @@ window.__ModuleLoader__.load({
             { name: 'settings.section', id: 'kuroneko', order: 25, label: '黑猫领域' },
             () => React.createElement(KuruSettings),
           ))
-
-          slots.inject('tool.view.cordis', () => slots.register(
-            { name: 'tool.view.cordis', key: 'self' },
-            (props) => React.createElement(KuruCard, props),
-          ))
-        }
+        }))
 
         console.log('kuroneko-theme apply done')
       },

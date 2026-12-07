@@ -13,7 +13,7 @@
 | 手绘黑猫使魔(夜魔女王形态,四表情,可戳) | `shell.overlay(kuroneko-mascot)`,原创手绘 SVG |
 | 输入框下黑猫状态条(跟随真实运行状态) | `conversation.composer.dock(kuroneko-strip)` |
 | 设置页(设置 → 黑猫领域) | `settings.section(kuroneko)` |
-| Run 卡片内面板 | `tool.view.cordis(key: self)` |
+| ~~Run 卡片内面板~~ | 已移除:0.2.0 起 `cordis_run` 工具不存在,`tool.view.cordis` 只为动态包保留(Guard 绑定 pluginId/packageId) |
 
 ## 配色
 
