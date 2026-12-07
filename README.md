@@ -14,7 +14,7 @@
 
 ## 版本要求
 
-本仓库自 2026-09-30 起使用 **DSH 0.2.0 及以后**的插件 bundle 格式。
+本仓库自 2026-09-30 起使用 **DSH 0.2.0 及以后**的插件 bundle 格式。已在 **DSH 0.2.2-rc.5** 上实测:三个插件的客户端半区全部进入浏览器 boot graph。
 
 旧版依赖 `cordis_define` / `cordis_run` 动态插件工具集把源码粘进会话——**该工具集在 0.2.0 已被移除**(只剩 `cordis_inspect_list` / `cordis_inspect_query`),因此旧安装方式不再可用。现在每个目录都是一个可直接安装的 bundle,重启后依然在。
 
@@ -31,7 +31,9 @@
 **方式 C · 命令行**
 
 ```powershell
-# <profile> 换成你的 profile 名(web / desktop / …)
+# <profile> 换成你的 profile 名。注意 desktop profile 由 Electron 应用独占,
+# CLI 会报 `profile "desktop" is managed exclusively by the Electron application`。
+# 桌面端请用方式 A 或方式 B;CLI 只适用于 web / headless 等非桌面 profile。
 dsh plugin --profile <profile> add C:\path\to\dsh-appearance-plugins\kuroneko-theme-plugin
 ```
 
